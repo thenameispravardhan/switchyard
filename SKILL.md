@@ -35,11 +35,12 @@ Per branch: **A codes → B reviews (another product when the team has one) → 
 - A branch is merge-ready only when its latest review says `VERDICT: CLEAN`. Never push to the default branch, never deploy; merge into the integration branch only when the user allows it.
 - **Keys:** config lists variable names only. Values live in the cloud environment or in `~/.switchyard/.env` (outside every worktree). `drive.sh` starts each engine with only its own keys and redacts them from logs. Never put a key in a prompt, commit or message.
 
-## Setup
+## First use (no `config.json` in the project)
 
-1. Copy `examples/config.example.json` to `config.json`; keep only the user's engines; set `sessions` per account. `node scripts/orch.js check`.
-2. Sign in: `bash scripts/login.sh` (runs each CLI's own sign-in, then shows ✓/✗). `login.sh set VAR` saves a token hidden; `login.sh export` copies saved keys one at a time for the cloud environment.
-3. `node scripts/orch.js init` creates the state branch (`orch/state`: `state.json`, `prompts/`, `results/`). Git is the message bus, so any session can resume.
+1. Ask the user in one question which AI coding tools they use (Claude Code, Codex, Antigravity, Copilot) and how many jobs each should run at once (defaults: Claude 2, Codex 1, the others 2). If they say they have several accounts of one tool, say in one line that switchyard uses one account per tool, and offer that many parallel sessions on one account instead.
+2. Run `bash <this skill>/scripts/setup.sh claude=N codex=N antigravity=N copilot=N` (0 or left out = not used). It writes `config.json`, creates the integration branch, and creates the state branch (`orch/state`: `state.json`, `prompts/`, `results/`; git is the message bus, so any session can resume).
+3. Later, when the user wants another tool or more sessions, run `setup.sh add <tool>=N` (works while jobs run; the next planning round uses the new slots), then ask them to run `login.sh login <tool>` for a new tool.
+4. Sign-ins open a browser, so ask the user to run `bash <this skill>/scripts/login.sh` in their own terminal (Git Bash on Windows). Never ask for, read or type a key yourself. `login.sh doctor` shows ✓/✗ per tool.
 
 ## Running
 

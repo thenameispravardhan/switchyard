@@ -64,7 +64,10 @@ if [ $STATUS = done ] && [ -n "$BCMD" ] && { [ "$KIND" = code ] || [ "$KIND" = f
 fi
 
 # Result file on the state branch (locked: jobs and the planner share one state worktree locally).
-exec 9>"$ROOT/.switchyard/state.lock"; flock 9
+LOCK="$ROOT/.switchyard/state.lock"
+if command -v flock >/dev/null; then exec 9>"$LOCK"; flock 9
+else # ponytail: Git Bash has no flock; a mkdir lock left by a killed job needs a manual rmdir of state.lock.d
+  until mkdir "$LOCK.d" 2>/dev/null; do sleep 1; done; trap 'rmdir "$LOCK.d" 2>/dev/null' EXIT; fi
 TS="$(date -u +%m%d-%H%M%S)"; R="results/$SLOT-$TS-${JOB%%-*}.md"; mkdir -p "$STATE/results"
 { echo "slot: $SLOT"; echo "engine: $ENGINE"; echo "branch: $BRANCH"; echo "prompt: $PROMPT"; echo "job: $JOB"
   echo "status: $STATUS"; echo "verdict: $VERDICT"; echo "head: $HEAD"; echo "exit: $RC"; echo "build: $BUILD"

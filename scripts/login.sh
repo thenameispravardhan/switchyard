@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sign in to every engine in config.json without remembering each CLI's commands.
-#   login.sh            run each engine's own sign-in ("login" in config.json), then doctor
+#   login.sh [login [engine...]]   run each engine's (or just the named engines') own sign-in, then doctor
 #   login.sh doctor     per engine: CLI installed? its keys set?
 #   login.sh set VAR    save a key (typed hidden) to ~/.switchyard/.env, e.g. the token `claude setup-token` prints
 #   login.sh export     copy each saved key to the clipboard, one at a time, to paste into the cloud environment
@@ -25,7 +25,9 @@ doctor() {
 
 case "${1:-login}" in
   login)
+    ONLY=" ${*:2} "
     while IFS=$'\t' read -r n bin login keys; do
+      [ "$ONLY" != "  " ] && [[ "$ONLY" != *" $n "* ]] && continue
       [ -z "$login" ] && { echo "== $n: no login command in config.json, skipped"; continue; }
       echo "== $n: $login"; bash -c "$login" </dev/tty
       for k in $keys; do [ -z "${!k:-}" ] && echo "   If it printed a token for $k, save it with: login.sh set $k"; done

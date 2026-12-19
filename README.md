@@ -68,34 +68,29 @@ Engines with no `env` use their CLI's own login on that machine.
 git clone https://github.com/thenameispravardhan/switchyard ~/.claude/skills/switchyard
 ```
 
-In your project:
+## Set up a project (once)
+
+Open Claude in your project and say **"use switchyard"**. It asks which tools you use and how many jobs each should run at once, then sets everything up. Or run the same setup yourself, in your project, from Git Bash on Windows or any terminal on macOS/Linux:
 
 ```bash
-cp ~/.claude/skills/switchyard/examples/config.example.json config.json
+bash ~/.claude/skills/switchyard/scripts/setup.sh
 ```
 
-Keep only your engines, set `sessions`, `build` and `integrationBranch`. `config.json` holds no secrets, so commit it if L1 runs in the cloud. Then:
+It asks for each installed tool how many sessions to run (0 = don't use it), your build command and your integration branch. Then it writes `config.json`, creates the branches, and signs you in to each tool. `config.json` holds no secrets, so commit it if L1 runs in the cloud.
+
+Add a tool or more sessions at any time, even while work is running (the next planning round uses them; nothing restarts, and sessions are never removed this way):
 
 ```bash
-node ~/.claude/skills/switchyard/scripts/orch.js check
+bash ~/.claude/skills/switchyard/scripts/setup.sh add copilot=2 claude=3
 ```
 
-```bash
-node ~/.claude/skills/switchyard/scripts/orch.js init
-```
-
-Add `.switchyard/` to your `.gitignore`.
-
-## Sign in
-
-```bash
-bash ~/.claude/skills/switchyard/scripts/login.sh
-```
+Sign-in helpers for later:
 
 | Command | Does |
 |---|---|
-| `login.sh` | Runs each engine's own sign-in (`claude setup-token`, `codex login`, `agy login`, `copilot login`), then `doctor` |
-| `login.sh doctor` | ✓/✗ per engine: CLI installed, keys set |
+| `login.sh login [tool...]` | Signs in to just the named tools |
+| `login.sh` | Runs each tool's own sign-in (`claude setup-token`, `codex login`, `agy login`, `copilot login`), then `doctor` |
+| `login.sh doctor` | ✓/✗ per tool: CLI installed, keys set |
 | `login.sh set VAR` | Saves a token typed hidden into `~/.switchyard/.env` (e.g. the one `claude setup-token` prints) |
 | `login.sh export` | Copies each saved key to the clipboard, one at a time, to paste into the cloud environment |
 
@@ -137,6 +132,8 @@ Each run plans, runs that round's jobs in parallel in its own VM (one worktree p
 
 | Command | What |
 |---|---|
+| `setup.sh [claude=N codex=N ...]` | One-time project setup (asks, or takes the counts) |
+| `setup.sh add [tool=N ...]` | Add a tool or more sessions while running |
 | `orch.js check` | Validate `config.json` and list the slots |
 | `orch.js init` | Create the state branch |
 | `orch.js team <lead> [slots...]` | Give a lead its team; no slots disbands it (its branches go 2-level) |
@@ -185,7 +182,7 @@ Each run plans, runs that round's jobs in parallel in its own VM (one worktree p
 
 ## Requirements
 
-git, bash, Node 18+, `timeout`, `flock` (Linux/macOS; the self-test stubs it elsewhere), and the CLIs you list in `config.json`.
+git, bash, Node 18+, `timeout`, and the CLIs you list in `config.json`. Works in Git Bash on Windows (it uses a mkdir lock where `flock` is missing).
 
 ## License
 

@@ -7,7 +7,6 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-command -v flock >/dev/null || { mkdir -p "$T/bin"; printf '#!/bin/sh\n[ $# -gt 1 ] && { shift; exec "$@"; }\nexit 0\n' > "$T/bin/flock"; chmod +x "$T/bin/flock"; PATH="$T/bin:$PATH"; }
 
 cat > "$T/fake.sh" <<'EOF'
 p="$(cat)"; d="$2"
