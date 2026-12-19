@@ -22,10 +22,10 @@ function requeue(job, front = true) {
 }
 
 function reReview(job, engine, reviewFile) {
-  const notBy = [...new Set([...job.reviewers, ...job.fixers, engine])];
+  const notBy = [...new Set([...job.reviewers, ...job.fixers, ...(job.coders || []), engine])];
   const text = L.render('review', { branch: job.branch, base: c.integrationBranch,
     focus: `Re-review after a fix. Confirm the blockers from ${reviewFile || 'the last review'} are fixed and look for regressions.` });
-  s.queue.push(L.newJob(s, 'review', job.branch, text, { notBy, reviewers: job.reviewers, fixers: [...new Set([...job.fixers, engine])] }));
+  s.queue.push(L.newJob(s, 'review', job.branch, text, { notBy, reviewers: job.reviewers, coders: job.coders || [], fixers: [...new Set([...job.fixers, engine])] }));
 }
 
 // 1. Results.
@@ -63,7 +63,7 @@ for (const f of files) {
       out.push(`CLEAN ${job.branch} at ${head.head} (${rel}): ready to merge into ${c.integrationBranch}`);
     } else if (/^BLOCKERS/.test(v)) {
       s.mergeReady = s.mergeReady.filter(m => m.branch !== job.branch);
-      const carry = { reviewers, fixers: job.fixers, review: rel };
+      const carry = { reviewers, fixers: job.fixers, coders: job.coders || [], review: rel };
       if (c.levels === 3) {
         s.queue.unshift(L.newJob(s, 'write-fix', job.branch, L.render('write-fix', { branch: job.branch, findings: body }), carry));
         out.push(`BLOCKERS ${job.branch} (${v}): lead ${c.lead} writes the fix prompt`);
@@ -73,12 +73,29 @@ for (const f of files) {
       }
     } else out.push(`UNCLEAR ${job.branch}: review ${rel} has no VERDICT line; L1 should read it`);
   } else if (job.kind === 'write-fix') {
-    const fix = L.newJob(s, 'fix', job.branch, body.trim() + '\n', { reviewers: job.reviewers, fixers: job.fixers, review: job.review });
+    const fix = L.newJob(s, 'fix', job.branch, body.trim() + '\n', { reviewers: job.reviewers, fixers: job.fixers, coders: job.coders || [], review: job.review });
     requeue(fix, false);
     out.push(`FIX PROMPT ${fix.prompt} written by ${engine}; chained on ${job.branch}`);
+  } else if (job.kind === 'plan') {
+    const code = L.newJob(s, 'code', job.branch, L.render('code', { branch: job.branch, task: job.task, plan: body.trim() }), { task: job.task, planner: engine });
+    s.queue.unshift(code);
+    out.push(`PLANNED ${job.branch} by ${engine}; code job queued`);
+  } else if (head.build === 'fail') {
+    // Code or fix that broke the build: fix the build before anyone reviews it.
+    const fails = (job.buildFails || 0) + 1;
+    const fixers = [...new Set([...job.fixers, engine])];
+    if (fails > 3) { out.push(`BUILD FAIL ${job.branch} three times in a row; stopped, L1 should read ${rel}`); continue; }
+    const bf = L.newJob(s, 'fix', job.branch, L.render('build-fix', { branch: job.branch, findings: body.split('### Build output').pop().trim() }),
+      { reviewers: job.reviewers, fixers, coders: job.coders || [], review: job.review, buildFails: fails });
+    requeue(bf);
+    out.push(`BUILD FAIL ${job.branch} after ${job.kind} by ${engine}; build fix queued (${fails}/3)`);
+  } else if (job.kind === 'code') {
+    const text = L.render('review', { branch: job.branch, base: c.integrationBranch, focus: `New code for: ${job.task}` });
+    s.queue.push(L.newJob(s, 'review', job.branch, text, { notBy: [engine], coders: [engine] }));
+    out.push(`CODED ${job.branch} by ${engine} (build ${head.build || 'skipped'}); review queued for a different engine`);
   } else if (job.kind === 'fix') {
     reReview(job, engine, job.review);
-    out.push(`FIXED ${job.branch} by ${engine} (${v || 'no verdict'}); re-review queued`);
+    out.push(`FIXED ${job.branch} by ${engine} (${v || 'no verdict'}, build ${head.build || 'skipped'}); re-review queued`);
   }
 }
 
@@ -88,6 +105,8 @@ for (const [e, t] of Object.entries(s.parked)) if (Date.parse(t) <= now) { delet
 // 3. Assign.
 const busyBranches = new Set(Object.values(s.inflight).map(j => j.branch));
 const free = () => engines.filter(e => !s.inflight[e] && !s.parked[e]);
+// Single-seat setups can switch off independent review; otherwise a branch never goes to its own author or fixer.
+const blocked = (job, e) => c.independentReview !== false && job.notBy.includes(e);
 function start(e, job) {
   s.inflight[e] = Object.assign(job, { startedAt: iso(now) });
   busyBranches.add(job.branch);
@@ -98,12 +117,13 @@ else {
   // Fix chains first: one fix at a time per branch.
   for (const [b, chain] of Object.entries(s.chains)) {
     if (!chain.length || busyBranches.has(b)) continue;
-    const e = free().find(x => !chain[0].notBy.includes(x));
+    const e = free().find(x => !blocked(chain[0], x));
     if (e) start(e, chain.shift());
   }
   for (let i = 0; i < s.queue.length && free().length;) {
     const job = s.queue[i];
-    const cands = job.kind === 'write-fix' ? free().filter(e => e === c.lead) : free().filter(e => !job.notBy.includes(e));
+    const leadOnly = job.kind === 'write-fix' || (job.kind === 'plan' && c.levels === 3);
+    const cands = leadOnly ? free().filter(e => e === c.lead) : free().filter(e => !blocked(job, e));
     if (busyBranches.has(job.branch) || !cands.length) { i++; continue; }
     s.queue.splice(i, 1);
     start(cands[0], job);

@@ -4,26 +4,29 @@
   "remote": "origin",
   "stateBranch": "orch/state",
   "integrationBranch": "integration",
+  "allowDefaultBranchMerge": false,
   "lead": "codex",
+  "build": "npm test",
+  "independentReview": true,
   "jobTimeoutMin": 120,
   "pollMin": 15,
   "engines": {
     "claude": {
-      "cmd": "claude -p --model {model} --permission-mode acceptEdits",
+      "cmd": "claude -p --model {model} --effort {effort} --permission-mode acceptEdits --allowedTools \"Bash Edit Write Read Glob Grep\" --output-format text",
       "model": "claude-opus-5-5",
       "effort": "high"
     },
     "codex": {
-      "cmd": "codex exec --model {model} -c model_reasoning_effort={effort} --full-auto -",
+      "cmd": "codex exec --approve-for-me -m {model} -c model_reasoning_effort={effort} -",
       "model": "gpt-6.2-sol",
       "effort": "high"
     },
     "antigravity": {
-      "cmd": "agy -p --model {model}",
+      "cmd": "agy -p \"$(cat)\" --model {model} --effort {effort} --mode auto --dangerously-skip-permissions --print-timeout 0 --output-format text",
       "model": "gemini-4-hydrogen-high",
       "effort": "high"
     }
   },
-  "limitPatterns": ["usage limit", "out of credits", "quota exceeded", "rate limit", "429"],
+  "limitPatterns": ["usage limit", "out of credits", "quota reached", "quota exceeded", "rate limit", "RESOURCE_EXHAUSTED", "429"],
   "defaultParkMin": 300
 }

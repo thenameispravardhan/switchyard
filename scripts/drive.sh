@@ -9,7 +9,7 @@ ROOT="$(git rev-parse --show-toplevel)" || exit 2
 cd "$ROOT"
 STATE="$(node "$HERE/orch.js" ensure-state)" || exit 2
 cfg() { node -e 'const L=require(process.argv[1]);const c=L.loadConfig();const e=c.engines[process.argv[2]];if(!e){process.exit(3)}
-  const v={cmd:e.cmd.replace("{model}",e.model||"").replace("{effort}",e.effort||""),remote:c.remote,timeout:c.jobTimeoutMin,limits:c.limitPatterns.join("|")};
+  const v={cmd:e.cmd.replace("{model}",e.model||"").replace("{effort}",e.effort||""),remote:c.remote,timeout:c.jobTimeoutMin,limits:c.limitPatterns.join("|"),build:c.build||""};
   console.log(v[process.argv[3]])' "$HERE/lib.js" "$ENGINE" "$1"; }
 CMD="$(cfg cmd)" || { echo "unknown engine $ENGINE" >&2; exit 2; }
 REMOTE="$(cfg remote)"; TIMEOUT="$(cfg timeout)"; LIMITS="$(cfg limits)"
@@ -43,16 +43,23 @@ if [ $HAS_REMOTE = 1 ] && [ "$(git -C "$WT" rev-parse HEAD)" != "$(git -C "$WT" 
 fi
 HEAD="$(git -C "$WT" rev-parse --short=8 HEAD)"
 
+# Build step: after code and fix jobs, run the project's build/test command if one is configured.
+KIND="$(sed -E 's/^[0-9]+-(plan|code|review|write-fix|fix)-.*/\1/' <<<"$JOB")"; BUILD=skipped; BLOG="$ROOT/.switchyard/logs/build-$ENGINE.log"
+BCMD="$(cfg build)"
+if [ $STATUS = done ] && [ -n "$BCMD" ] && { [ "$KIND" = code ] || [ "$KIND" = fix ]; }; then
+  if ( cd "$WT" && timeout "${TIMEOUT}m" bash -c "$BCMD" ) > "$BLOG" 2>&1; then BUILD=pass; else BUILD=fail; fi
+fi
+
 # Result file on the state branch (locked: jobs and the planner share one state worktree locally).
 exec 9>"$ROOT/.switchyard/state.lock"; flock 9
 TS="$(date -u +%m%d-%H%M%S)"; R="results/$ENGINE-$TS.md"; mkdir -p "$STATE/results"
 { echo "engine: $ENGINE"; echo "branch: $BRANCH"; echo "prompt: $PROMPT"; echo "job: $JOB"
-  echo "status: $STATUS"; echo "verdict: $VERDICT"; echo "head: $HEAD"; echo "exit: $RC"
-  echo "finished: $(date -u +%Y-%m-%dT%H:%MZ)"; echo "---"; tail -n 400 "$LOG"; } > "$STATE/$R"
+  echo "status: $STATUS"; echo "verdict: $VERDICT"; echo "head: $HEAD"; echo "exit: $RC"; echo "build: $BUILD"
+  echo "finished: $(date -u +%Y-%m-%dT%H:%MZ)"; echo "---"; tail -n 400 "$LOG"; [ $BUILD = fail ] && { echo; echo "### Build output"; tail -n 120 "$BLOG"; }; } > "$STATE/$R"
 cp "$STATE/$R" "$ROOT/.switchyard/summary.md"
 git -C "$STATE" add "$R" && git -C "$STATE" -c user.name=switchyard -c user.email=switchyard@localhost commit -qm "switchyard: result $R"
 if [ $HAS_REMOTE = 1 ]; then
   SB="$(git -C "$STATE" rev-parse --abbrev-ref HEAD)"
   for i in 1 2 3 4 5 6; do git -C "$STATE" push -q "$REMOTE" "HEAD:$SB" && break; git -C "$STATE" pull -q --rebase "$REMOTE" "$SB"; sleep $((i * 3)); done
 fi
-echo "$STATUS $ENGINE $BRANCH $HEAD ${VERDICT:-no-verdict} -> $R"
+echo "$STATUS $ENGINE $BRANCH $HEAD ${VERDICT:-no-verdict} build=$BUILD -> $R"
