@@ -47,7 +47,7 @@ Switchyard runs **one account per product**. The config check rejects two engine
 | Re-review | B again | Same pair until clean; `STUCK` to L1 after 3 fix rounds |
 | Merge | L1, with your permission | `orch.js merge <branch>`, only if the branch has not moved since its clean review |
 
-When an engine hits a usage limit: its partial work is committed as `WIP`, all its slots park until the reset (`defaultParkMin`), and another slot in the same pool continues from the WIP commit with a resume note in the prompt. The slot that wrote the partial work never reviews it.
+When an engine hits a usage limit: its partial work is committed as `WIP`, all its slots park until the reset time the tool reports ("Resets in 109h47m", "try again in 2 hours"; else `defaultParkMin`), and another slot in the same pool continues from the WIP commit with a resume note in the prompt. The slot that wrote the partial work never reviews it.
 
 Every prompt and result is a file on the `orch/state` branch, so the levels talk only through git, the whole run is logged, and any session can pick up where another stopped.
 
@@ -68,57 +68,61 @@ Engines with no `env` use their CLI's own login on that machine.
 git clone https://github.com/thenameispravardhan/switchyard ~/.claude/skills/switchyard
 ```
 
+```bash
+bash ~/.claude/skills/switchyard/scripts/sy install
+```
+
+`sy install` puts one short command, `sy`, on your PATH. On Windows it also adds `sy.cmd`, so `sy` works in PowerShell. Run that first line in Git Bash: in PowerShell, `~` isn't expanded and `bash` is often WSL, which can't see your Windows files.
+
 ## Set up a project (once)
 
-Open Claude in your project and say **"use switchyard"**. It asks which tools you use and how many jobs each should run at once, then sets everything up. Or run the same setup yourself, in your project, from Git Bash on Windows or any terminal on macOS/Linux:
+Open Claude in your project and say **"use switchyard"**. It asks which tools you use and how many jobs each should run at once, and sets everything up. Or, in your project folder:
 
 ```bash
-bash ~/.claude/skills/switchyard/scripts/setup.sh
+sy setup
 ```
 
-It asks for each installed tool how many sessions to run (0 = don't use it), your build command and your integration branch. Then it writes `config.json`, creates the branches, and signs you in to each tool. `config.json` holds no secrets, so commit it if L1 runs in the cloud.
+It asks per installed tool how many sessions to run (0 = don't use it), your build command and your integration branch. Then it writes `config.json`, creates the branches, and signs you in once per tool. `config.json` holds no secrets, so commit it if L1 runs in the cloud. One-line form: `sy setup claude=2 codex=1 copilot=3`.
 
-Add a tool or more sessions at any time, even while work is running (the next planning round uses them; nothing restarts, and sessions are never removed this way):
+Then check every tool really answers (one tiny prompt each, sent exactly the way jobs send it):
 
 ```bash
-bash ~/.claude/skills/switchyard/scripts/setup.sh add copilot=2 claude=3
+sy test
 ```
 
-Sign-in helpers for later:
+```
+✓ claude works (4s)
+✓ codex works (8s)
+⚠ antigravity is signed in but at its usage limit: Resets in 109h47m0s. Switchyard parks it until then.
+✓ copilot works (11s)
+```
 
-| Command | Does |
-|---|---|
-| `login.sh login [tool...]` | Signs in to just the named tools |
-| `login.sh` | Runs each tool's own sign-in (`claude setup-token`, `codex login`, `agy login`, `copilot login`), then `doctor` |
-| `login.sh doctor` | ✓/✗ per tool: CLI installed, keys set |
-| `login.sh set VAR` | Saves a token typed hidden into `~/.switchyard/.env` (e.g. the one `claude setup-token` prints) |
-| `login.sh export` | Copies each saved key to the clipboard, one at a time, to paste into the cloud environment |
+Add a tool or more sessions at any time, even while work runs (the next planning round uses them; nothing restarts):
+
+```bash
+sy add copilot=2 claude=3
+```
 
 Codex keeps its login in `~/.codex/auth.json`; for the cloud, store it base64-encoded as `CODEX_AUTH_B64` and the example `setup` writes it back. Don't use the same Codex login on your laptop at the same time: a refresh on one side signs the other out.
 
 ## Use
 
-Small work, 2 levels (L1 splits it):
+| Command | What |
+|---|---|
+| `sy task <branch> <what to do>` | Small work, 2 levels: plan, code, build, review, fix, re-review |
+| `sy team <lead> <slot...>` | Big work: give a lead its team (`sy team <lead>` disbands it) |
+| `sy epic <lead> <name> <what>` | The lead splits it into tasks for its team |
+| `sy run` | Work the queue until it's empty (replans as each job finishes) |
+| `sy status` | Tree: L1 → leads → their slots → job |
+| `sy merge <branch>` | Merge a clean branch into the integration branch |
+| `sy stop` / `sy go` | Pause / resume launching |
+| `sy unpark <tool>` | Bring a tool back before its reported reset (e.g. after upgrading its plan) |
+| `sy setup` / `sy add` | First-time setup / add tools or sessions |
+| `sy login [tool...]` / `sy doctor` / `sy test` | Sign in / check installs / prove each tool answers |
+| `sy set VAR` / `sy export` | Save a token hidden in `~/.switchyard/.env` / copy saved keys for the cloud environment |
+| `sy review <branch> [focus]` / `sy release <slot>` | Review an existing branch / requeue a stuck job |
 
-```bash
-node ~/.claude/skills/switchyard/scripts/orch.js add-task fix-login "Rate-limit the login endpoint"
-```
-
-Big work, 3 levels (L1 picks the team, the lead splits it):
-
-```bash
-node ~/.claude/skills/switchyard/scripts/orch.js team codex-1 agy-a agy-b claude-2
-```
-
-```bash
-node ~/.claude/skills/switchyard/scripts/orch.js add-epic --lead codex-1 auth "Email login, password reset and session expiry, with tests"
-```
-
-Then ask Claude: *"Use switchyard to work the queue."* Or run the loop yourself:
-
-```bash
-bash ~/.claude/skills/switchyard/scripts/run.sh
-```
+Or just ask Claude: *"use switchyard to build X"*.
 
 ## L1 in the cloud
 
@@ -128,26 +132,15 @@ Create a Claude Code cloud routine (scheduled, e.g. hourly, or run on demand) on
 
 Each run plans, runs that round's jobs in parallel in its own VM (one worktree per slot, scoped keys), and exits when the queue is empty; the next run resumes from the state branch.
 
-## Commands
+## Scripts behind `sy`
 
-| Command | What |
+| Script | What |
 |---|---|
-| `setup.sh [claude=N codex=N ...]` | One-time project setup (asks, or takes the counts) |
-| `setup.sh add [tool=N ...]` | Add a tool or more sessions while running |
-| `orch.js check` | Validate `config.json` and list the slots |
-| `orch.js init` | Create the state branch |
-| `orch.js team <lead> [slots...]` | Give a lead its team; no slots disbands it (its branches go 2-level) |
-| `orch.js add-task [--lead <slot>] <branch> <task>` | One task through the full workflow |
-| `orch.js add-epic --lead <slot> <name> <chunk>` | The lead splits the chunk into tasks for its team |
-| `orch.js add-review <branch> [focus]` | Review an existing branch |
-| `orch.js status` | Tree: L1 → leads → their slots → job |
-| `orch.js merge <branch>` | Merge a clean branch into the integration branch |
-| `orch.js drain on\|off` | Stop or resume launching |
-| `orch.js release <slot>` | Put a stuck job back in the queue |
-| `plan.js` | One planning round |
-| `run.sh [--once]` | The L1 loop (laptop or cloud routine) |
-| `drive.sh <slot> <branch> <prompt> [job]` | Run one job |
-| `login.sh [doctor\|set VAR\|export]` | Sign in and manage keys |
+| `orch.js` | Queue, teams, status, merge |
+| `plan.js` | One planning round: reads results, queues follow-ups, assigns free slots |
+| `run.sh` | The L1 loop (laptop or cloud routine) |
+| `drive.sh <slot> <branch> <prompt> [job]` | Runs one job with the slot's engine and only its keys |
+| `setup.sh`, `login.sh`, `keys.sh` | Setup, sign-in, key handling |
 | `selftest.sh` | End-to-end test with fake engines (`VERBOSE=1` prints the rounds) |
 
 ## Config
@@ -164,7 +157,7 @@ Each run plans, runs that round's jobs in parallel in its own VM (one worktree p
 | `integrationBranch` | `integration` | Where clean branches merge |
 | `independentReview` | `true` | Set `false` only with a single slot, so it may review its own work |
 | `jobTimeoutMin` | `120` | Per-job timeout |
-| `defaultParkMin` | `300` | How long an engine's slots park after a usage limit |
+| `defaultParkMin` | `300` | How long an engine's slots park after a usage limit when the tool doesn't say when it resets |
 
 ## Safety
 
@@ -176,9 +169,10 @@ Each run plans, runs that round's jobs in parallel in its own VM (one worktree p
 
 | Test | Engines | Result |
 |---|---|---|
-| `selftest.sh`: L1 team → lead splits an epic and picks coders → A codes, B (other product) reviews → blockers → lead fix prompt → A fixes → B re-reviews → `EPIC DONE`; a slot outside the team never touched it; the team is disbanded and a 2-level task is coded and reviewed by different products; each engine saw only its own key, and key values never reached results | Scripted fake engines | Passed |
-| Usage limit → engine parked → job moved to another engine | Scripted fake engines | Passed (earlier version) |
-| Plan → code → build → review → merge; planted century-year bug found, fixed with tests, re-review clean | Real Claude Code | Passed (earlier version) |
+| `sy test` on a Windows laptop | Real Claude Code, Codex, Copilot, Antigravity | Claude 4 s, Codex 8 s, Copilot 11 s answered; Antigravity reported its quota ("Resets in 109h47m") and was parked for exactly that long |
+| 2 levels: two tasks (`isLeapYear`, `slugify`) through plan → code → build → cross-product review → merge | Real Claude Code, Codex, Copilot | Both clean in 2.5 min; 9/9 merged tests pass |
+| 3 levels: lead codex-1 split an epic for its team (claude-1, claude-2, copilot-1, copilot-2), picked coders, team cross-reviewed | Real Codex (lead), Claude Code, Copilot | `EPIC DONE` in 2.4 min; 18/18 tests pass on the integration branch with all four branches merged |
+| `selftest.sh`: teams, lead-picked coder and reviewer, fixed A↔B pair through blockers → fix → re-review, 2-level task, usage limit mid-job → park for the reported 2 h → another product resumes, no false limits from wording or echoed prompts, key isolation and redaction | Scripted fake engines | Passed |
 
 ## Requirements
 

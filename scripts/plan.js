@@ -61,10 +61,10 @@ for (const f of files) {
   if (head.status === 'limited') {
     // The whole account is at its limit, so every slot of it parks. Another slot (another product) resumes from the WIP commit.
     const eng = slotOf[slot];
-    s.parked[eng] = iso(now + c.defaultParkMin * 60000);
+    s.parked[eng] = iso(now + (L.resetMin(body) || c.defaultParkMin) * 60000);
     if (job.kind === 'code' || job.kind === 'fix') job.partial = add(job.partial, slot);
     fs.appendFileSync(path.join(L.STATE_DIR, 'prompts', job.prompt),
-      `\n\nResume: ${slot} hit its usage limit during this job. Its partial work, if any, is the latest WIP commit on ${b}. Continue from it; do not start over.\n`);
+      `\n\nResume: ${slot} stopped partway through this job (its account is paused). Its partial work, if any, is the latest WIP commit on ${b}. Continue from it; do not start over.\n`);
     requeue(job);
     out.push(`PARKED ${eng} (all its slots) until ${s.parked[eng]} (usage limit); ${job.id} back in the queue`);
     continue;
@@ -111,7 +111,11 @@ for (const f of files) {
       L.ensureBranch(c, branch);
       ep.tasks.push(branch);
       s.branchLead[branch] = slot;
-      const coder = (s.teams[slot] || []).includes(who) ? who : undefined;
+      const team = s.teams[slot] || [];
+      const coder = team.includes(who) ? who : undefined;
+      // The lead may also name the reviewer ("Reviewer @claude-2"); it becomes B of this branch's pair.
+      const rev = (task.match(/review(?:er|ed by)?\s*:?\s*@([A-Za-z0-9_-]+)/i) || [])[1];
+      if (team.includes(rev) && rev !== coder) pair(branch).reviewer = rev;
       s.queue.push(L.newJob(s, 'plan', branch, L.render('plan', { branch, base: c.integrationBranch, task }), { task, epic: job.epic, coder }));
     }
     out.push(`SPLIT epic ${job.epic} by ${slot} into ${ep.tasks.length} tasks: ${ep.tasks.join(' ')}`);

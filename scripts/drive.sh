@@ -16,13 +16,7 @@ cfg() { node -e 'const L=require(process.argv[1]);const c=L.loadConfig();const n
 ENGINE="$(cfg engine)" || { echo "unknown slot $SLOT" >&2; exit 2; }
 CMD="$(cfg cmd)"; SETUP="$(cfg setup)"; KEYS="$(cfg env)"
 
-# Keys: from the cloud environment, or locally from ~/.switchyard/.env (outside every worktree, so agents can't read it).
-ENVF="${SWITCHYARD_ENV:-$HOME/.switchyard/.env}"
-[ -f "$ENVF" ] && { set -a; eval "$(tr -d '\r' < "$ENVF")"; set +a; }
-# The engine starts with a clean environment: OS basics plus its own keys only, never another engine's.
-BASE=(); for v in PATH HOME USER LOGNAME LANG LC_ALL TERM SHELL TMPDIR TEMP TMP SYSTEMROOT WINDIR COMSPEC PATHEXT APPDATA LOCALAPPDATA USERPROFILE PROGRAMDATA HOMEDRIVE HOMEPATH; do
-  [ -n "${!v:-}" ] && BASE+=("$v=${!v}"); done
-OWN=(); for v in $KEYS; do [ -n "${!v:-}" ] && OWN+=("$v=${!v}"); done
+. "$HERE/keys.sh"; own "$KEYS"  # clean environment: OS basics plus this engine's own keys
 REMOTE="$(cfg remote)"; TIMEOUT="$(cfg timeout)"; LIMITS="$(cfg limits)"
 HAS_REMOTE=0; git remote get-url "$REMOTE" >/dev/null 2>&1 && HAS_REMOTE=1
 mkdir -p .switchyard/wt .switchyard/logs
@@ -41,9 +35,12 @@ git -C "$WT" checkout -q -B "$BRANCH" "$START" && git -C "$WT" reset -q --hard &
 node -e 'const fs=require("fs");let t=fs.readFileSync(process.argv[1],"utf8");for(const k of process.argv.slice(2)){const v=process.env[k];if(v&&v.length>5)t=t.split(v).join("[redacted]")}fs.writeFileSync(process.argv[1],t)' "$LOG" $KEYS
 sed -i -E 's/(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|ya29\.[A-Za-z0-9._-]+|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]+)/[redacted]/g' "$LOG"
 
-STATUS=done
-if grep -Eqi "$LIMITS" "$LOG"; then STATUS=limited; elif [ $RC -ne 0 ]; then STATUS=failed; fi
 VERDICT="$(grep -E '^VERDICT:' "$LOG" | tail -1 | sed 's/^VERDICT:[[:space:]]*//')"
+# A limit only counts when the engine stopped (error exit or no verdict) and says so at the end, in whole words:
+# finished output that mentions "deliberate limitations", or a CLI echoing its prompt, is not a limit.
+STATUS=done
+if { [ $RC -ne 0 ] || [ -z "$VERDICT" ]; } && tail -n 40 "$LOG" | grep -Eqiw "$LIMITS"; then STATUS=limited
+elif [ $RC -ne 0 ]; then STATUS=failed; fi
 
 # Commit and push whatever the engine changed (a limited run is saved as WIP).
 if [ -n "$(git -C "$WT" status --porcelain)" ]; then

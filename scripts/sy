@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# sy: one short command for switchyard. Run it inside your project.
+#   sy setup [claude=2 codex=1 ...]   first-time setup (asks you if no counts)
+#   sy add [copilot=2 ...]            add a tool or more sessions, even while work runs
+#   sy login [tool...]   sy doctor   sy test   sy set VAR   sy export
+#   sy task <branch> <what to do>     small work, 2 levels
+#   sy team <lead> <slot...>          big work: give a lead its team (no slots = disband)
+#   sy epic <lead> <name> <what>      ...and hand that lead an epic
+#   sy run   sy status   sy merge <branch>   sy stop   sy go   sy unpark <tool>
+#   sy install                        put `sy` on your PATH (Windows also gets sy.cmd for PowerShell)
+set -euo pipefail
+S="$(cd "$(dirname "$0")" && pwd)"
+c="${1:-help}"; [ $# -gt 0 ] && shift
+case "$c" in
+  setup) exec bash "$S/setup.sh" "$@" ;;
+  add) exec bash "$S/setup.sh" add "$@" ;;
+  login|doctor|test|set|export) exec bash "$S/login.sh" "$c" "$@" ;;
+  task) exec node "$S/orch.js" add-task "$@" ;;
+  epic) [ $# -ge 3 ] || { echo "usage: sy epic <lead> <name> <what>"; exit 2; }; l="$1"; shift; exec node "$S/orch.js" add-epic --lead "$l" "$@" ;;
+  review) exec node "$S/orch.js" add-review "$@" ;;
+  team|status|merge|check|release|unpark) exec node "$S/orch.js" "$c" "$@" ;;
+  run) exec bash "$S/run.sh" "$@" ;;
+  stop) exec node "$S/orch.js" drain on ;;
+  go) exec node "$S/orch.js" drain off ;;
+  install)
+    B="$HOME/.local/bin"; mkdir -p "$B"
+    printf '#!/usr/bin/env bash\nexec bash "%s/sy" "$@"\n' "$S" > "$B/sy"; chmod +x "$B/sy"
+    # Windows: PowerShell's `bash` is often WSL, so sy.cmd calls Git Bash's own launcher.
+    command -v cygpath >/dev/null && printf '@"%s\\bin\\bash.exe" "%s" %%*\r\n' "$(cygpath -w / | sed 's/\\$//')" "$(cygpath -w "$S/sy")" > "$B/sy.cmd"
+    case ":$PATH:" in *":$B:"*) echo "Installed. Run 'sy' in any project folder." ;; *) echo "Installed to $B. Add that folder to your PATH." ;; esac ;;
+  *) sed -n '2,11p' "$0"; [ "$c" = help ] || exit 2 ;;
+esac

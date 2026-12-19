@@ -142,5 +142,15 @@ function parseResult(file) {
   return { head, body: i < 0 ? '' : raw.slice(i + 5) };
 }
 
-module.exports = { ROOT, SKILL, SWITCHYARD, STATE_DIR, git, loadConfig, checkConfig, slots, hasRemote, ensureState, ensureBranch,
+// Minutes until a usage limit resets, read from the engine's message: "Resets in 109h47m0s", "try again in 2 hours
+// 13 minutes". 0 when there is none (absolute times like "resets at 5pm" too): the caller then uses defaultParkMin.
+function resetMin(text) {
+  const m = String(text).match(/(?:resets?|try again)\D{0,12}?\bin\s+((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|d|h|m|s)[\s,]*(?:and\s+)?)+)/i);
+  if (!m) return 0;
+  let min = 0;
+  for (const [, n, u] of m[1].matchAll(/(\d+)\s*([dhms])/gi)) min += +n * { d: 1440, h: 60, m: 1, s: 1 / 60 }[u.toLowerCase()];
+  return min > 0 && min <= 8 * 1440 ? Math.ceil(min) : 0;
+}
+
+module.exports = { resetMin, ROOT, SKILL, SWITCHYARD, STATE_DIR, git, loadConfig, checkConfig, slots, hasRemote, ensureState, ensureBranch,
   pullState, commitState, loadState, saveState, render, newJob, parseResult };

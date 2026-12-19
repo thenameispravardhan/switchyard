@@ -6,6 +6,7 @@
 //   orch.js add-epic --lead <slot> <name> <chunk...>      (the lead splits it into tasks for its team)
 //   orch.js add-review <branch> [focus...]
 //   orch.js merge <branch>          (merge a clean branch into the integration branch)
+//   orch.js unpark <engine>         (bring a parked engine back early)
 //   orch.js drain on|off
 //   orch.js release <slot>          (put a slot's job back in the queue)
 'use strict';
@@ -122,6 +123,15 @@ switch (cmd) {
     console.log(`queued ${job.id}`);
     break;
   }
+  case 'unpark': {
+    // Bring a parked engine back early (its limit reset sooner, or the plan was upgraded).
+    if (!s.parked[args[0]]) { console.error(`${args[0] || '<engine>'} is not parked (parked: ${Object.keys(s.parked).join(' ') || 'none'})`); process.exit(1); }
+    delete s.parked[args[0]];
+    L.saveState(s);
+    L.commitState(c, `switchyard: unpark ${args[0]}`);
+    console.log(`${args[0]} is back`);
+    break;
+  }
   case 'drain':
     s.drain = args[0] === 'on';
     L.saveState(s);
@@ -153,6 +163,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.error('commands: check, init, status, team <lead> [slots...], add-task [--lead <slot>] <branch> <task>, add-epic --lead <slot> <name> <chunk>, add-review <branch> [focus], merge <branch>, drain on|off, release <slot>');
+    console.error('commands: check, init, status, team <lead> [slots...], add-task [--lead <slot>] <branch> <task>, add-epic --lead <slot> <name> <chunk>, add-review <branch> [focus], merge <branch>, unpark <engine>, drain on|off, release <slot>');
     process.exit(2);
 }

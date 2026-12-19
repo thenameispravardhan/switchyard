@@ -18,7 +18,8 @@ for a in "$@"; do
     *) sed -n '2,6p' "$0"; exit 2 ;;
   esac
 done
-ask() { local r; read -rp "$1 " r </dev/tty; echo "${r:-$2}"; }
+TTY=/dev/tty; (exec </dev/tty) 2>/dev/null || TTY=/dev/stdin  # no /dev/tty when started from PowerShell
+ask() { local r=""; read -rp "$1 " r <"$TTY" || true; echo "${r:-$2}"; }
 
 # Sessions an engine has now (0 = not in config.json).
 cur() { node -e 'try{const e=JSON.parse(require("fs").readFileSync("config.json","utf8")).engines[process.argv[1]];console.log(e?(e.slots?e.slots.length:e.sessions||1):0)}catch(x){console.log(0)}' "$1"; }
@@ -85,12 +86,14 @@ else if (add === "1" && before < 2) c.independentReview = true;
 fs.writeFileSync("config.json", JSON.stringify(c, null, 2) + "\n");
 ' "$HERE/../examples/config.example.json" "$ADD" "$BUILD" "$INTEG" "${PICK[@]}"
 grep -qxF '.switchyard/' .gitignore 2>/dev/null || echo '.switchyard/' >> .gitignore
-node "$HERE/orch.js" check
+node "$HERE/orch.js" check >/dev/null
+node -e 'const L=require(process.argv[1]);const c=L.loadConfig();const sl=L.slots(c);console.log("Your tools (one sign-in each; sessions run in parallel on that account and share its limit):");
+for(const n of Object.keys(c.engines)){const k=Object.keys(sl).filter(x=>sl[x]===n);console.log(`  ${n.padEnd(12)} ${k.length} session${k.length>1?"s":" "}  ${k.join(" ")}`)}' "$HERE/lib.js"
 if [ $ADD = 1 ]; then
   echo "Added. The next planning round uses the new slots; nothing needs a restart."
   if [ ${#NEW[@]} -gt 0 ]; then
     if [ $ASK = 1 ] && [[ "$(ask "Sign in to ${NEW[*]} now? [Y/n]" y)" =~ ^[Yy] ]]; then bash "$HERE/login.sh" login "${NEW[@]}"
-    else echo "Next: sign in with   bash $HERE/login.sh login ${NEW[*]}"; fi
+    else echo "Next: sign in with   sy login ${NEW[*]}"; fi
   fi
   exit 0
 fi
@@ -99,5 +102,5 @@ node "$HERE/orch.js" init >/dev/null && echo "State branch ready."
 
 # 4. Sign in.
 if [ $ASK = 1 ] && [[ "$(ask 'Sign in to each tool now? [Y/n]' y)" =~ ^[Yy] ]]; then bash "$HERE/login.sh"
-else echo "Next: sign in with   bash $HERE/login.sh"; fi
+else echo "Next: sign in with   sy login"; fi
 echo "Then ask Claude: \"use switchyard\" and describe the work."

@@ -38,9 +38,9 @@ Per branch: **A codes → B reviews (another product when the team has one) → 
 ## First use (no `config.json` in the project)
 
 1. Ask the user in one question which AI coding tools they use (Claude Code, Codex, Antigravity, Copilot) and how many jobs each should run at once (defaults: Claude 2, Codex 1, the others 2). If they say they have several accounts of one tool, say in one line that switchyard uses one account per tool, and offer that many parallel sessions on one account instead.
-2. Run `bash <this skill>/scripts/setup.sh claude=N codex=N antigravity=N copilot=N` (0 or left out = not used). It writes `config.json`, creates the integration branch, and creates the state branch (`orch/state`: `state.json`, `prompts/`, `results/`; git is the message bus, so any session can resume).
-3. Later, when the user wants another tool or more sessions, run `setup.sh add <tool>=N` (works while jobs run; the next planning round uses the new slots), then ask them to run `login.sh login <tool>` for a new tool.
-4. Sign-ins open a browser, so ask the user to run `bash <this skill>/scripts/login.sh` in their own terminal (Git Bash on Windows). Never ask for, read or type a key yourself. `login.sh doctor` shows ✓/✗ per tool.
+2. Run `bash <this skill>/scripts/sy setup claude=N codex=N antigravity=N copilot=N` (0 or left out = not used). It writes `config.json`, creates the integration branch, and creates the state branch (`orch/state`: `state.json`, `prompts/`, `results/`; git is the message bus, so any session can resume).
+3. Later, when the user wants another tool or more sessions, run `sy add <tool>=N` (works while jobs run; the next planning round uses the new slots), then ask them to run `sy login <tool>` for a new tool.
+4. Sign-ins open a browser, so ask the user to run `sy login` in their own terminal (after `bash <this skill>/scripts/sy install` once; on Windows that also makes `sy` work in PowerShell), then `sy test`, which sends one tiny prompt through each tool. Never ask for, read or type a key yourself. `sy doctor` shows ✓/✗ per tool installed.
 
 ## Running
 
@@ -52,7 +52,7 @@ Per branch: **A codes → B reviews (another product when the team has one) → 
 1. Read the `plan.js` report (`run.sh` prints it).
 2. `CLEAN`: if the user allowed merges, `node scripts/orch.js merge <branch>` (refuses the default branch and branches that moved since review), then run their CI.
 3. `EPIC DONE`: the lead's tasks are all clean; merge them and tell the user.
-4. `PARKED <engine>`: all its slots wait until the reset time shown. `STUCK`, `UNCLEAR`, `BUILD FAIL ... three times`: read the result file and tell the user.
+4. `PARKED <engine>`: all its slots wait until the reset time the tool reported. `STUCK`, `UNCLEAR`, `BUILD FAIL ... three times`: read the result file and tell the user.
 5. Report with `node scripts/orch.js status` (tree: L1 → leads → their slots → job).
 
 Stop launching when the user says so: `node scripts/orch.js drain on`.
