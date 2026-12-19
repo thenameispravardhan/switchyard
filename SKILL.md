@@ -1,71 +1,57 @@
 ---
 name: switchyard
-description: Take coding tasks from plan to merge across the AI coding CLIs you already pay for (one seat each of Claude Code, Codex, Antigravity/Gemini, Copilot). Workflow is plan, code, build, review, fix, re-review, merge, with Claude as the orchestrator in 2-level or 3-level mode, locally or in cloud sessions.
+description: Take coding work from plan to merge across the AI coding CLIs the user already pays for (one account each of Claude Code, Codex, Antigravity/Gemini, Copilot, each able to run several parallel sessions). Claude is Level 1; it runs small work in 2 levels (it splits tasks itself) and big work in 3 levels (leads it assigns split epics for their own teams). Workflow is plan, code, build, review, fix, re-review, merge, on a laptop or in a cloud routine.
 ---
 
 # Switchyard: plan → code → build → review → fix → re-review → merge
 
-You (Claude) are **Level 1**. You assign and track work. You do not write or review the project's code yourself.
+You (Claude) are **Level 1**. The user talks only to you. You assign and track work; you do not write or review the project's code yourself.
 
 ```
-L1  Claude (you)          plans, launches, merges clean branches, reports
-L2  lead engine (3-level) turns review findings into fix prompts
-L3  worker engines        run one review or fix each, commit, push, write a result
+L1  Claude (you)   sees everything: sets teams, hands out tasks and epics, merges clean branches, reports
+L2  a lead slot    only its own team: splits an epic, picks who codes each task, writes fix prompts; never codes
+L3  worker slots   code, review, test, fix: one job each, commit, push, write a result
 ```
 
-In **2-level** mode there is no lead: `plan.js` writes fix prompts from `templates/fix.md` and workers are Level 2.
+**Slots.** Each engine is one account. It runs `sessions` parallel slots (`claude-1`, `claude-2`...) or the names in its `slots` list. All slots of an engine share its usage limit. `node scripts/orch.js check` lists them.
 
-## Workflow
+## Pick the depth (you decide, per piece of work)
 
-`add-task` runs the whole pipeline: **plan → code → build → review → fix → re-review → merge**. A failed build after code or a fix goes straight to a build fix (at most 3 in a row) before review. `add-review` starts at review for an existing branch.
+| Work | Depth | What you do |
+|---|---|---|
+| Small, or few slots | **2 levels** | Split it yourself into independent tasks and run `orch.js add-task <branch> <task>` for each. Slots outside every team pick them up. |
+| Big | **3 levels** | Give leads their teams, `orch.js team <lead> <slot> <slot>...` (a lead reaches only its own team), then `orch.js add-epic --lead <lead> <name> <chunk>`. The lead splits it and assigns coders. |
+
+Choose leads and team sizes from the slots you have; keep at least one other product in each team so reviews come from a different model. `orch.js team <lead>` with no slots disbands a team; its unfinished branches go to the 2-level pool. Use that to rebalance, or when a lead's account is parked for hours.
+
+## The review pair
+
+Per branch: **A codes → B reviews (another product when the team has one) → A fixes → B re-reviews**, until `VERDICT: CLEAN`. After 3 fix rounds it stops with `STUCK`. If A's or B's account hits its limit, another slot in the same pool takes over from the WIP commit, with a resume note in the prompt.
 
 ## Ground rules (enforced by the scripts)
 
-- **One seat per engine product.** `config.json` takes one entry per engine type. Switchyard never rotates several accounts of the same product to get around a usage limit; when an engine reports a limit it is parked until its reset time.
-- One job per engine at a time.
-- A reviewer never reviews a branch it coded, fixed or already reviewed (`notBy`), unless `independentReview` is false in a single-engine setup.
-- Fixes on one branch run one at a time (`chains`).
-- A branch is merge-ready only when its latest review reports `VERDICT: CLEAN`. Switchyard never pushes to the default branch and never deploys; you merge into the integration branch named in config, and only when the user allows it.
-- No secrets in prompts, logs, results or commits. Engines use their own CLI login.
-
-## Files
-
-| Path | What |
-|---|---|
-| `config.json` | Engines, levels (2 or 3), mode (local or cloud), state branch, integration branch |
-| `scripts/drive.sh` | Runs one job: checks out the branch, pipes the prompt to the engine CLI, commits, pushes, writes `results/<engine>-<time>.md` |
-| `scripts/plan.js` | Reads new results, queues re-reviews and fixes, assigns free engines, prints `LAUNCH` lines |
-| `scripts/run.sh` | Local loop: plan, launch in the background, sleep, repeat |
-| `scripts/orch.js` | Queue helpers: `init`, `add-review`, `status`, `release` |
-| `templates/` | Review, fix and write-fix prompt templates |
-
-State lives on a git branch (default `orch/state`): `state.json`, `prompts/`, `results/`. Git is the message bus in both modes, so every prompt and result is logged and any session can resume from it.
+- **One account per product.** The config check rejects two engines on the same CLI and commands that switch accounts. Do not add, rotate or substitute other accounts of the same product to get around a limit; for more capacity point the user to that provider's higher plan or API.
+- One job per slot; one fix at a time per branch.
+- A branch is merge-ready only when its latest review says `VERDICT: CLEAN`. Never push to the default branch, never deploy; merge into the integration branch only when the user allows it.
+- **Keys:** config lists variable names only. Values live in the cloud environment or in `~/.switchyard/.env` (outside every worktree). `drive.sh` starts each engine with only its own keys and redacts them from logs. Never put a key in a prompt, commit or message.
 
 ## Setup
 
-1. Copy `examples/config.example.json` to `config.json` and list only engines the user is signed in to. Run `node scripts/orch.js check` to validate it.
-2. `node scripts/orch.js init` creates the state branch.
-3. Queue work: `node scripts/orch.js add-task <branch> <task>` for the full pipeline, or `add-review <branch> [focus]` for an existing branch.
+1. Copy `examples/config.example.json` to `config.json`; keep only the user's engines; set `sessions` per account. `node scripts/orch.js check`.
+2. Sign in: `bash scripts/login.sh` (runs each CLI's own sign-in, then shows ✓/✗). `login.sh set VAR` saves a token hidden; `login.sh export` copies saved keys one at a time for the cloud environment.
+3. `node scripts/orch.js init` creates the state branch (`orch/state`: `state.json`, `prompts/`, `results/`). Git is the message bus, so any session can resume.
 
 ## Running
 
-**Local mode:** `bash scripts/run.sh` (add `--once` for a single round). Each job runs as a background process in its own worktree under `.switchyard/wt/`.
+- **Laptop:** `bash scripts/run.sh` plans, launches each job in its own worktree (`.switchyard/wt/<slot>`), replans as jobs finish, and exits when the queue is empty.
+- **Cloud (L1 routine):** a Claude Code cloud routine in an environment holding the keys runs this skill: install the CLIs, then `bash scripts/run.sh`, then the round steps below. Each scheduled run picks up from git where the last stopped.
 
-**Cloud mode** (Claude Code on the web): run `node scripts/plan.js`. For every `LAUNCH <engine> <branch> <prompt>` line, create one cloud session whose prompt runs exactly:
+## Each round
 
-```
-bash scripts/drive.sh <engine> <branch> <prompt>
-```
-
-then reply with `cat .switchyard/summary.md`. Record nothing else by hand: `plan.js` reads results from the state branch on its next round. Poll every 15–30 minutes, or when a session finishes.
-
-## Each round (you, L1)
-
-1. Run `node scripts/plan.js`. Read its report.
-2. Launch each `LAUNCH` line (local: `run.sh` does it; cloud: one session each).
-3. For each `CLEAN` line, if the user allowed merges, run `node scripts/orch.js merge <branch>` (it refuses the default branch and branches that moved since the review), then run their CI.
-4. `PARKED` lines name engines at a usage limit and when they return. Do not substitute another account of the same product; if the user needs more capacity, point them to that provider's higher plan or pay-as-you-go API.
-5. `BUILD FAIL ... three times` and `UNCLEAR` lines need you to read the result file and tell the user.
-6. Report briefly as a tree: engine → job → since when.
+1. Read the `plan.js` report (`run.sh` prints it).
+2. `CLEAN`: if the user allowed merges, `node scripts/orch.js merge <branch>` (refuses the default branch and branches that moved since review), then run their CI.
+3. `EPIC DONE`: the lead's tasks are all clean; merge them and tell the user.
+4. `PARKED <engine>`: all its slots wait until the reset time shown. `STUCK`, `UNCLEAR`, `BUILD FAIL ... three times`: read the result file and tell the user.
+5. Report with `node scripts/orch.js status` (tree: L1 → leads → their slots → job).
 
 Stop launching when the user says so: `node scripts/orch.js drain on`.

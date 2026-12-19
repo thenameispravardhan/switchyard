@@ -1,26 +1,32 @@
 #!/usr/bin/env node
 // Queue helpers. Usage:
 //   orch.js check | init | status
-//   orch.js add-task <branch> <task...>   (plan, code, build, review, fix, re-review)
+//   orch.js team <lead> [slots...]        (L1 gives a lead its team; no slots = disband, its branches go 2-level)
+//   orch.js add-task [--lead <slot>] <branch> <task...>   (plan, code, build, review, fix, re-review)
+//   orch.js add-epic --lead <slot> <name> <chunk...>      (the lead splits it into tasks for its team)
 //   orch.js add-review <branch> [focus...]
 //   orch.js merge <branch>          (merge a clean branch into the integration branch)
 //   orch.js drain on|off
-//   orch.js release <engine>        (put an engine's job back in the queue)
+//   orch.js release <slot>          (put a slot's job back in the queue)
 'use strict';
 const L = require('./lib');
 const [cmd, ...args] = process.argv.slice(2);
+const li = args.indexOf('--lead');
+const lead = li >= 0 ? args.splice(li, 2)[1] : null;
 const c = L.loadConfig();
 const errs = L.checkConfig(c);
 
 if (cmd === 'check') {
   if (errs.length) { console.error(errs.join('\n')); process.exit(2); }
-  console.log(`ok: ${Object.keys(c.engines).join(', ')}; ${c.levels} levels; ${c.mode} mode`);
+  console.log(`ok: slots ${Object.entries(L.slots(c)).map(([x, e]) => `${x}(${e})`).join(' ')}`);
   process.exit(0);
 }
 if (errs.length) { console.error(errs.map(e => `config: ${e}`).join('\n')); process.exit(2); }
 if (cmd === 'ensure-state') { console.log(L.ensureState(c)); process.exit(0); }
 L.pullState(c);
 const s = L.loadState();
+const slotOf = L.slots(c);
+if (lead && !s.teams[lead]) { console.error(`${lead} leads no team: run orch.js team ${lead} <slots...> first`); process.exit(1); }
 
 switch (cmd) {
   case 'init':
@@ -31,21 +37,52 @@ switch (cmd) {
   case 'add-task': {
     const [branch, ...words] = args;
     if (!branch || !words.length) { console.error('usage: orch.js add-task <branch> <task>'); process.exit(2); }
-    const remote = L.hasRemote(c);
-    if (remote) L.git(['fetch', '-q', c.remote], L.ROOT, true);
-    const exists = L.git(['rev-parse', '-q', '--verify', remote ? `${c.remote}/${branch}` : `refs/heads/${branch}`], L.ROOT, true);
-    if (!exists) {
-      const base = remote ? `${c.remote}/${c.integrationBranch}` : c.integrationBranch;
-      if (remote) L.git(['push', '-q', c.remote, `${base}:refs/heads/${branch}`]);
-      else L.git(['branch', branch, base]);
-      console.log(`created ${branch} from ${c.integrationBranch}`);
-    }
+    if (L.ensureBranch(c, branch)) console.log(`created ${branch} from ${c.integrationBranch}`);
     const task = words.join(' ');
+    if (lead) s.branchLead[branch] = lead;
     const job = L.newJob(s, 'plan', branch, L.render('plan', { branch, base: c.integrationBranch, task }), { task });
     s.queue.push(job);
     L.saveState(s);
     L.commitState(c, `switchyard: queue ${job.id}`);
     console.log(`queued ${job.id}`);
+    break;
+  }
+  case 'add-epic': {
+    // L1 hands a big chunk to an L2 lead, which splits it into tasks for its own team.
+    const [name, ...words] = args;
+    if (!lead || !/^[a-z0-9][a-z0-9-]{0,30}$/.test(name || '') || !words.length) { console.error('usage: orch.js add-epic --lead <slot> <name: a-z 0-9 -> <chunk of work>'); process.exit(2); }
+    if (s.epics[name]) { console.error(`epic ${name} exists`); process.exit(1); }
+    L.ensureBranch(c, name); // the split job runs here, so stray edits never land on the integration branch
+    const chunk = words.join(' ');
+    s.epics[name] = { chunk, tasks: [], lead };
+    s.branchLead[name] = lead;
+    const team = s.teams[lead].map(x => `${x} (${slotOf[x]})`).join(', ');
+    const job = L.newJob(s, 'split', name, L.render('split', { epic: name, base: c.integrationBranch, chunk, team }), { epic: name });
+    s.queue.push(job);
+    L.saveState(s);
+    L.commitState(c, `switchyard: queue ${job.id}`);
+    console.log(`queued ${job.id}`);
+    break;
+  }
+  case 'team': {
+    // L1 decides how many leads there are and which slots each one gets. A lead reaches only its own team.
+    const [ld, ...members] = args;
+    const bad = [ld, ...members].filter(x => !slotOf[x]);
+    if (!ld || bad.length) { console.error(`usage: orch.js team <lead> [slots...]; unknown slots: ${bad.join(' ') || '-'} (known: ${Object.keys(slotOf).join(' ')})`); process.exit(2); }
+    const others = Object.entries(s.teams).filter(([l]) => l !== ld);
+    const taken = members.filter(x => x === ld || others.some(([l, t]) => l === x || t.includes(x)));
+    if (others.some(([, t]) => t.includes(ld))) taken.push(`${ld} (in another team)`);
+    if (taken.length) { console.error(`already a lead or in another team: ${taken.join(' ')}`); process.exit(1); }
+    if (!members.length) {
+      delete s.teams[ld];
+      for (const [b, l] of Object.entries(s.branchLead)) if (l === ld) delete s.branchLead[b];
+      console.log(`disbanded ${ld}; its branches go to the 2-level pool`);
+    } else {
+      s.teams[ld] = [...new Set(members)];
+      console.log(`${ld} leads ${s.teams[ld].join(' ')}`);
+    }
+    L.saveState(s);
+    L.commitState(c, `switchyard: team ${ld}`);
     break;
   }
   case 'merge': {
@@ -67,6 +104,7 @@ switch (cmd) {
     if (remote) L.git(['push', '-q', c.remote, `HEAD:${c.integrationBranch}`], wt);
     else L.git(['branch', '-f', c.integrationBranch, 'HEAD'], wt);
     s.mergeReady = s.mergeReady.filter(x => x.branch !== m.branch);
+    s.merged.push(m.branch);
     s.history.push({ id: `merge-${m.branch}`, status: 'merged', at: new Date().toISOString() });
     L.saveState(s);
     L.commitState(c, `switchyard: merged ${m.branch}`);
@@ -101,17 +139,20 @@ switch (cmd) {
     break;
   }
   case 'status': {
+    const line = x => { const j = s.inflight[x]; return `${x} (${slotOf[x]}): ${j ? `${j.kind} ${j.branch} since ${j.startedAt}` : s.parked[slotOf[x]] ? `parked until ${s.parked[slotOf[x]]}` : 'free'}`; };
+    const inTeam = new Set(Object.entries(s.teams).flat(2));
     console.log('L1 claude (orchestrator)');
-    for (const e of Object.keys(c.engines)) {
-      const j = s.inflight[e];
-      const tag = e === c.lead && c.levels === 3 ? ' [lead]' : '';
-      console.log(`├── ${e}${tag}: ${j ? `${j.kind} ${j.branch} since ${j.startedAt}` : s.parked[e] ? `parked until ${s.parked[e]}` : 'free'}`);
+    for (const [ld, team] of Object.entries(s.teams)) {
+      console.log(`├── L2 ${line(ld)}`);
+      for (const x of team) console.log(`│   ├── L3 ${line(x)}`);
     }
+    for (const x of Object.keys(slotOf).filter(x => !inTeam.has(x))) console.log(`├── ${line(x)}`);
     const chains = Object.entries(s.chains).filter(([, v]) => v.length).map(([b, v]) => `${b}(${v.length})`);
+    for (const [n, ep] of Object.entries(s.epics)) console.log(`epic ${n}${ep.lead ? ` (lead ${ep.lead})` : ''}: ${ep.done ? 'done' : ep.tasks.length ? ep.tasks.join(' ') : 'splitting'}`);
     console.log(`queue ${s.queue.length} | fix chains ${chains.join(' ') || 'none'} | merge-ready ${s.mergeReady.map(m => m.branch).join(' ') || 'none'}${s.drain ? ' | DRAIN on' : ''}`);
     break;
   }
   default:
-    console.error('commands: check, init, status, add-task <branch> <task>, add-review <branch> [focus], merge <branch>, drain on|off, release <engine>');
+    console.error('commands: check, init, status, team <lead> [slots...], add-task [--lead <slot>] <branch> <task>, add-epic --lead <slot> <name> <chunk>, add-review <branch> [focus], merge <branch>, drain on|off, release <slot>');
     process.exit(2);
 }
