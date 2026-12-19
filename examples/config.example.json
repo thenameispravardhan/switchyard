@@ -1,0 +1,29 @@
+{
+  "levels": 3,
+  "mode": "local",
+  "remote": "origin",
+  "stateBranch": "orch/state",
+  "integrationBranch": "integration",
+  "lead": "codex",
+  "jobTimeoutMin": 120,
+  "pollMin": 15,
+  "engines": {
+    "claude": {
+      "cmd": "claude -p --model {model} --permission-mode acceptEdits",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    "codex": {
+      "cmd": "codex exec --model {model} -c model_reasoning_effort={effort} --full-auto -",
+      "model": "gpt-6.2-sol",
+      "effort": "high"
+    },
+    "antigravity": {
+      "cmd": "agy -p --model {model}",
+      "model": "gemini-4-hydrogen-high",
+      "effort": "high"
+    }
+  },
+  "limitPatterns": ["usage limit", "out of credits", "quota exceeded", "rate limit", "429"],
+  "defaultParkMin": 300
+}
